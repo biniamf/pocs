@@ -1,4 +1,4 @@
-Stack buffer overflow in netCDF driver `CloneVariableContent` via undersized `anDimIds` array
+## Stack buffer overflow in netCDF driver `CloneVariableContent` via undersized `anDimIds` array
 
 `netCDFDataset::CloneVariableContent` (`frmts/netcdf/netcdfdataset.cpp`) declares a fixed 2-element stack array `int anDimIds[] = {-1, 1}` and passes it to `nc_inq_vardimid()`, which writes one `int` per dimension of the queried variable. When a crafted netCDF file contains a variable with 3 or more dimensions, `nc_inq_vardimid` writes past the end of the 2-int array, producing a stack buffer overflow. The overflow size is `(ndims - 2) * 4` bytes; a 3-dim variable overflows by 4 bytes, a 32-dim variable by 120 bytes. The written values are the variable's dimension IDs, which are attacker-controlled via the crafted file.
 
@@ -94,27 +94,6 @@ Address is located in stack of thread T0 at offset 56 in frame
 SUMMARY: AddressSanitizer: stack-buffer-overflow var.c:712 in NC3_inq_var
 ```
 
-### Impact
-
-- **Immediate:** Stack buffer overflow leading to DoS (`__stack_chk_fail` abort on hardened builds).
-- **Potential:** Attacker-controlled stack write — the overflow content is the variable's dimension IDs from the crafted file. A variable with many dimensions (up to 1024 in NC4, 32 in classic) can overwrite significant portions of the stack frame.
-- **Scope:** Any application using GDAL's OGR API to append features to netCDF PROFILE/TIMESERIES layers when the file contains a variable with 3+ dimensions.
-
-### Remediation
-
-Size `anDimIds` from the already-queried `nVarDimCount`, mirroring the existing pattern in `CloneGrp`:
-
-```diff
-     int nVarDimCount = -1;
-     int status = nc_inq_varndims(old_cdfid, nSrcVarId, &nVarDimCount);
-     NCDF_ERR(status);
--    int anDimIds[] = {-1, 1};
--    status = nc_inq_vardimid(old_cdfid, nSrcVarId, anDimIds);
-+    if (nVarDimCount < 0 || nVarDimCount > NC_MAX_VAR_DIMS)
-+        return false;
-+    std::vector<int> anDimIds(nVarDimCount);
-+    status = nc_inq_vardimid(old_cdfid, nSrcVarId, anDimIds.data());
-```
 
 ### Credit
 
